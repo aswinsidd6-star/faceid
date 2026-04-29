@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>Attendance — Dashboard</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<style>
+  body{background:#0f172a;color:#e2e8f0}
+  .card{background:#1e293b;border:1px solid #334155;border-radius:1rem}
+  .badge-known  {background:#166534;color:#bbf7d0}
+  .badge-unknown{background:#92400e;color:#fef3c7}
+  .badge-exists {background:#1e3a5f;color:#bfdbfe}
+  .badge-none   {background:#374151;color:#9ca3af}
+</style>
+</head>
+<body class="min-h-screen p-6">
+
+<nav class="flex items-center justify-between mb-8">
+  <h1 class="text-2xl font-bold text-white">🎯 Attendance System</h1>
+  <div class="flex gap-4">
+    <a href="/" class="text-indigo-400 font-semibold border-b-2 border-indigo-400 pb-1">Dashboard</a>
+    <a href="/users" class="text-slate-400 hover:text-white transition">Users</a>
+    <a href="/attendance" class="text-slate-400 hover:text-white transition">Records</a>
+  </div>
+</nav>
+
+<div class="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-6">
+
+  <!-- Camera feed -->
+  <div class="card p-5">
+    <h2 class="text-lg font-semibold mb-3 text-slate-200">📷 Live Camera Feed</h2>
+    <div class="relative rounded-lg overflow-hidden bg-slate-900">
+      <img id="videoFeed" src="/api/face/video"
+           class="w-full rounded-lg"
+           alt="Live Feed"
+           onerror="this.src='/api/face/video'"/>
+    </div>
+
+    <!-- Status badge -->
+    <div id="statusBadge"
+         class="mt-3 inline-block px-3 py-1 rounded-full text-sm font-medium badge-none">
+      ⚪ Waiting for face…
+    </div>
+  </div>
+
+  <!-- Controls -->
+  <div class="flex flex-col gap-4">
+
+    <!-- Face status card -->
+    <div class="card p-5">
+      <h2 class="text-lg font-semibold mb-1 text-slate-200">👤 Detected Face</h2>
+      <p id="detectedName" class="text-2xl font-bold text-indigo-400 mt-2">—</p>
+      <p id="statusMsg" class="text-sm text-slate-400 mt-1"></p>
+    </div>
+
+    <!-- Mark attendance -->
+    <div class="card p-5">
+      <h2 class="text-lg font-semibold mb-3 text-slate-200">✅ Mark Attendance</h2>
+      <p class="text-sm text-slate-400 mb-4">
+        Position a registered face in frame, then click the button.
+      </p>
+      <button onclick="markAttendance()"
+              class="w-full bg-green-600 hover:bg-green-500 text-white font-semibold py-2.5 rounded-lg transition">
+        Mark Attendance
+      </button>
+    </div>
+
+    <!-- Register new user -->
+    <div class="card p-5">
+      <h2 class="text-lg font-semibold mb-3 text-slate-200">➕ Register New User</h2>
+      <p class="text-sm text-slate-400 mb-3">
+        Show an unrecognised face in frame, enter a name, then register.
+      </p>
+      <input id="regName" type="text" placeholder="Full Name"
+             class="w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5
+                    text-white placeholder-slate-400 focus:outline-none focus:border-indigo-500 mb-3"/>
+      <button onclick="registerUser()"
+              class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-semibold py-2.5 rounded-lg transition">
+        Capture &amp; Register
+      </button>
+    </div>
+
+  </div>
+</div>
+
+<!-- Today's attendance mini-table -->
+<div class="max-w-6xl mx-auto mt-6 card p-5">
+  <div class="flex items-center justify-between mb-4">
+    <h2 class="text-lg font-semibold text-slate-200">📋 Today's Attendance</h2>
+    <a href="/attendance" class="text-sm text-indigo-400 hover:underline">View all →</a>
+  </div>
+  <div id="todayTable" class="overflow-x-auto">
+    <p class="text-slate-400 text-sm">Loading…</p>
+  </div>
+</div>
+
+<script>
+const STATUS_LABELS = {
+  known:   ['🟢 Known User',       'badge-known'],
+  unknown: ['🟠 New Face',          'badge-unknown'],
+  exists:  ['🔵 Already Registered','badge-exists'],
+  none:    ['⚪ No Face Detected',  'badge-none'],
+};
+
+let pollTimer = null;
+
+function pollStatus() {
+  fetch('/api/face/status')
+    .then(r => r.json())
+    .then(data => {
+      const status = data.status || 'none';
+      const [label, cls] = STATUS_LABELS[status] || STATUS_LABELS.none;
+
+      const badge = document.getElementById('statusBadge');
+      badge.className = `mt-3 inline-block px-3 py-1 rounded-full text-sm font-medium ${cls}`;
+      badge.textContent = label;
+
+      document.getElementById('detectedName').textContent = data.name || '—';
+      document.getElementById('statusMsg').textContent    = data.message || '';
+    })
+    .catch(() => {});
+}
+
+function markAttendance() {
+  fetch('/api/face/mark-attendance', {method: 'POST', headers: {'Content-Type':'application/json'}})
+    .then(r => r.json())
+    .then(data => {
+      if (data.success) {
+        Swal.fire({icon:'success', title:'Marked!',
+                   text: data.message, background:'#1e293b', color:'#e2e8f0',
+                   confirmButtonColor:'#4f46e5'});
+        loadTodayTable();
+      } else {
+        Swal.fire({icon:'warning', title:'Oops', text: data.error,
+                   background:'#1e293b', color:'#e2e8f0', confirmButtonColor:'#4f46e5'});
+      }
+    });
+}
+
+function registerUser() {
+  const name = document.getElementById('regName').value.trim();
+  if (!name) { Swal.fire({icon:'warning', title:'Name required',
+               background:'#1e293b', color:'#e2e8f0'}); return; }
+
+  fetch('/api/face/register', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({name})
+  })
+  .then(r => r.json())
+  .then(data => {
+    if (data.success) {
+      document.getElementById('regName').value = '';
+      Swal.fire({icon:'success', title:'Registered!',
+                 text: data.message, background:'#1e293b', color:'#e2e8f0',
+                 confirmButtonColor:'#4f46e5'});
+    } else {
+      Swal.fire({icon:'error', title:'Failed', text: data.error,
+                 background:'#1e293b', color:'#e2e8f0', confirmButtonColor:'#4f46e5'});
+    }
+  });
+}
+
+function loadTodayTable() {
+  const today = new Date().toISOString().slice(0,10);
+  fetch(`/api/attendance/date/${today}`)
+    .then(r => r.json())
+    .then(data => {
+      const records = data.records || [];
+      if (!records.length) {
+        document.getElementById('todayTable').innerHTML =
+          '<p class="text-slate-400 text-sm">No attendance records for today yet.</p>';
+        return;
+      }
+      const rows = records.map(r =>
+        `<tr class="border-t border-slate-700">
+          <td class="py-2 pr-4 text-slate-300">${r.name}</td>
+          <td class="py-2 pr-4 text-slate-400">${r.time}</td>
+          <td class="py-2 text-slate-400">${r.day}</td>
+        </tr>`
+      ).join('');
+      document.getElementById('todayTable').innerHTML =
+        `<table class="w-full text-sm">
+          <thead><tr class="text-slate-500 text-xs uppercase">
+            <th class="pb-2 pr-4 text-left">Name</th>
+            <th class="pb-2 pr-4 text-left">Time</th>
+            <th class="pb-2 text-left">Day</th>
+          </tr></thead>
+          <tbody>${rows}</tbody>
+        </table>`;
+    });
+}
+
+// Poll face status every 1.5 s
+pollStatus();
+pollTimer = setInterval(pollStatus, 1500);
+loadTodayTable();
+</script>
+</body>
+</html>

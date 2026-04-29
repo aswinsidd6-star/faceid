@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>Attendance — Users</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<style>body{background:#0f172a;color:#e2e8f0}.card{background:#1e293b;border:1px solid #334155;border-radius:1rem}</style>
+</head>
+<body class="min-h-screen p-6">
+
+<nav class="flex items-center justify-between mb-8">
+  <h1 class="text-2xl font-bold text-white">🎯 Attendance System</h1>
+  <div class="flex gap-4">
+    <a href="/" class="text-slate-400 hover:text-white transition">Dashboard</a>
+    <a href="/users" class="text-indigo-400 font-semibold border-b-2 border-indigo-400 pb-1">Users</a>
+    <a href="/attendance" class="text-slate-400 hover:text-white transition">Records</a>
+  </div>
+</nav>
+
+<div class="max-w-4xl mx-auto">
+  <!-- Search bar -->
+  <div class="card p-4 mb-6 flex gap-3">
+    <input id="searchInput" type="text" placeholder="Search users by name…"
+           oninput="onSearch(this.value)"
+           class="flex-1 bg-slate-700 border border-slate-600 rounded-lg px-4 py-2
+                  text-white placeholder-slate-400 focus:outline-none focus:border-indigo-500"/>
+    <button onclick="loadUsers()"
+            class="bg-slate-600 hover:bg-slate-500 text-white px-4 py-2 rounded-lg transition">
+      Refresh
+    </button>
+  </div>
+
+  <!-- Users table -->
+  <div class="card p-5">
+    <div class="flex items-center justify-between mb-4">
+      <h2 class="text-lg font-semibold text-slate-200">👥 Registered Users</h2>
+      <span id="userCount" class="text-sm text-slate-400"></span>
+    </div>
+    <div id="usersTable">
+      <p class="text-slate-400 text-sm">Loading…</p>
+    </div>
+  </div>
+</div>
+
+<script>
+let allUsers = [];
+
+function loadUsers() {
+  fetch('/api/users')
+    .then(r => r.json())
+    .then(data => {
+      allUsers = data.users || [];
+      document.getElementById('userCount').textContent = `${allUsers.length} user(s)`;
+      renderTable(allUsers);
+    });
+}
+
+function onSearch(q) {
+  if (!q.trim()) { renderTable(allUsers); return; }
+  const lower = q.toLowerCase();
+  renderTable(allUsers.filter(u => u.name.toLowerCase().includes(lower)));
+}
+
+function renderTable(users) {
+  if (!users.length) {
+    document.getElementById('usersTable').innerHTML =
+      '<p class="text-slate-400 text-sm">No users found.</p>';
+    return;
+  }
+  const rows = users.map(u => `
+    <tr class="border-t border-slate-700 hover:bg-slate-700/40 transition">
+      <td class="py-3 px-2 text-slate-400 text-sm">${u.id}</td>
+      <td class="py-3 px-2 text-slate-200 font-medium">${u.name}</td>
+      <td class="py-3 px-2 text-right flex gap-2 justify-end">
+        <button onclick="renameUser(${u.id}, '${u.name.replace(/'/g,"\\'")}' )"
+                class="text-xs bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5 rounded-md transition">
+          Rename
+        </button>
+        <button onclick="deleteUser(${u.id}, '${u.name.replace(/'/g,"\\'")}' )"
+                class="text-xs bg-red-700 hover:bg-red-600 text-white px-3 py-1.5 rounded-md transition">
+          Delete
+        </button>
+      </td>
+    </tr>`).join('');
+
+  document.getElementById('usersTable').innerHTML = `
+    <table class="w-full text-sm">
+      <thead>
+        <tr class="text-slate-500 text-xs uppercase">
+          <th class="pb-2 px-2 text-left">ID</th>
+          <th class="pb-2 px-2 text-left">Name</th>
+          <th class="pb-2 px-2 text-right">Actions</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+}
+
+async function renameUser(id, currentName) {
+  const {value: newName, isConfirmed} = await Swal.fire({
+    title: 'Rename User',
+    input: 'text',
+    inputValue: currentName,
+    inputLabel: 'New name',
+    showCancelButton: true,
+    background: '#1e293b', color: '#e2e8f0',
+    confirmButtonColor: '#4f46e5',
+    inputValidator: v => !v.trim() ? 'Name cannot be empty' : undefined
+  });
+  if (!isConfirmed || !newName) return;
+
+  const r = await fetch(`/api/users/${id}`, {
+    method: 'PUT',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({name: newName.trim()})
+  }).then(r => r.json());
+
+  if (r.success) {
+    Swal.fire({icon:'success', title:'Renamed!', text: r.message,
+               background:'#1e293b', color:'#e2e8f0', confirmButtonColor:'#4f46e5'});
+    loadUsers();
+  } else {
+    Swal.fire({icon:'error', title:'Error', text: r.error,
+               background:'#1e293b', color:'#e2e8f0'});
+  }
+}
+
+async function deleteUser(id, name) {
+  const conf = await Swal.fire({
+    title: `Delete "${name}"?`,
+    text: 'This will also delete all their attendance records.',
+    icon: 'warning', showCancelButton: true,
+    confirmButtonText: 'Yes, delete', confirmButtonColor: '#dc2626',
+    background: '#1e293b', color: '#e2e8f0'
+  });
+  if (!conf.isConfirmed) return;
+
+  const r = await fetch(`/api/users/${id}`, {method:'DELETE'}).then(r => r.json());
+  if (r.success) {
+    Swal.fire({icon:'success', title:'Deleted', text: r.message,
+               background:'#1e293b', color:'#e2e8f0', timer: 2000, showConfirmButton: false});
+    loadUsers();
+  } else {
+    Swal.fire({icon:'error', title:'Error', text: r.error,
+               background:'#1e293b', color:'#e2e8f0'});
+  }
+}
+
+loadUsers();
+</script>
+</body>
+</html>

@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>Attendance — Records</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<style>body{background:#0f172a;color:#e2e8f0}.card{background:#1e293b;border:1px solid #334155;border-radius:1rem}</style>
+</head>
+<body class="min-h-screen p-6">
+
+<nav class="flex items-center justify-between mb-8">
+  <h1 class="text-2xl font-bold text-white">🎯 Attendance System</h1>
+  <div class="flex gap-4">
+    <a href="/" class="text-slate-400 hover:text-white transition">Dashboard</a>
+    <a href="/users" class="text-slate-400 hover:text-white transition">Users</a>
+    <a href="/attendance" class="text-indigo-400 font-semibold border-b-2 border-indigo-400 pb-1">Records</a>
+  </div>
+</nav>
+
+<div class="max-w-5xl mx-auto">
+
+  <!-- Summary cards -->
+  <div class="grid grid-cols-3 gap-4 mb-6">
+    <div class="card p-4 text-center">
+      <p class="text-3xl font-bold text-indigo-400" id="sumTotal">—</p>
+      <p class="text-xs text-slate-400 mt-1">Total Records</p>
+    </div>
+    <div class="card p-4 text-center">
+      <p class="text-3xl font-bold text-green-400" id="sumUsers">—</p>
+      <p class="text-xs text-slate-400 mt-1">Unique Users</p>
+    </div>
+    <div class="card p-4 text-center">
+      <p class="text-3xl font-bold text-amber-400" id="sumToday">—</p>
+      <p class="text-xs text-slate-400 mt-1">Today</p>
+    </div>
+  </div>
+
+  <!-- Filters -->
+  <div class="card p-4 mb-6">
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div>
+        <label class="text-xs text-slate-400 block mb-1">Start Date</label>
+        <input id="startDate" type="date"
+               class="w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm
+                      focus:outline-none focus:border-indigo-500"/>
+      </div>
+      <div>
+        <label class="text-xs text-slate-400 block mb-1">End Date</label>
+        <input id="endDate" type="date"
+               class="w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm
+                      focus:outline-none focus:border-indigo-500"/>
+      </div>
+      <div>
+        <label class="text-xs text-slate-400 block mb-1">Name Filter</label>
+        <input id="nameFilter" type="text" placeholder="Any name"
+               class="w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm
+                      placeholder-slate-400 focus:outline-none focus:border-indigo-500"/>
+      </div>
+      <div class="flex items-end gap-2">
+        <button onclick="applyFilters()"
+                class="flex-1 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium py-2 rounded-lg transition">
+          Filter
+        </button>
+        <button onclick="clearFilters()"
+                class="bg-slate-600 hover:bg-slate-500 text-white text-sm px-3 py-2 rounded-lg transition">
+          ✕
+        </button>
+      </div>
+    </div>
+    <div class="flex justify-between items-center mt-3">
+      <span id="recordCount" class="text-xs text-slate-400"></span>
+      <button onclick="exportCSV()"
+              class="text-xs bg-green-700 hover:bg-green-600 text-white px-3 py-1.5 rounded-md transition">
+        ⬇ Export CSV
+      </button>
+    </div>
+  </div>
+
+  <!-- Records table -->
+  <div class="card p-5">
+    <div id="recordsTable">
+      <p class="text-slate-400 text-sm">Loading…</p>
+    </div>
+  </div>
+
+</div>
+
+<script>
+let lastStart = null, lastEnd = null, lastName = null;
+
+function loadSummary() {
+  fetch('/api/attendance/summary')
+    .then(r => r.json())
+    .then(d => {
+      document.getElementById('sumTotal').textContent = d.total_records ?? '—';
+      document.getElementById('sumUsers').textContent = d.total_unique_users ?? '—';
+      document.getElementById('sumToday').textContent = d.today_attendance ?? '—';
+    });
+}
+
+function loadAll() {
+  lastStart = lastEnd = lastName = null;
+  fetch('/api/attendance')
+    .then(r => r.json())
+    .then(d => renderRecords(d.records || []));
+}
+
+function applyFilters() {
+  lastStart = document.getElementById('startDate').value;
+  lastEnd   = document.getElementById('endDate').value;
+  lastName  = document.getElementById('nameFilter').value.trim();
+
+  if (!lastStart && !lastEnd && !lastName) { loadAll(); return; }
+
+  if (lastName && !lastStart && !lastEnd) {
+    fetch(`/api/attendance/name/${encodeURIComponent(lastName)}`)
+      .then(r => r.json())
+      .then(d => renderRecords(d.records || []));
+    return;
+  }
+
+  if (lastStart && lastEnd) {
+    let url = `/api/attendance/range?start_date=${lastStart}&end_date=${lastEnd}`;
+    if (lastName) url += `&name=${encodeURIComponent(lastName)}`;
+    fetch(url).then(r => r.json()).then(d => renderRecords(d.records || []));
+    return;
+  }
+
+  if (lastStart && !lastEnd) {
+    fetch(`/api/attendance/date/${lastStart}`)
+      .then(r => r.json())
+      .then(d => renderRecords(d.records || []));
+  }
+}
+
+function clearFilters() {
+  document.getElementById('startDate').value = '';
+  document.getElementById('endDate').value   = '';
+  document.getElementById('nameFilter').value = '';
+  loadAll();
+}
+
+function renderRecords(records) {
+  document.getElementById('recordCount').textContent = `${records.length} record(s)`;
+  if (!records.length) {
+    document.getElementById('recordsTable').innerHTML =
+      '<p class="text-slate-400 text-sm">No records found for the selected filter.</p>';
+    return;
+  }
+  const rows = records.map(r => `
+    <tr class="border-t border-slate-700 hover:bg-slate-700/30 transition">
+      <td class="py-2.5 px-2 text-slate-400 text-xs">${r.id}</td>
+      <td class="py-2.5 px-2 text-slate-200 font-medium">${r.name}</td>
+      <td class="py-2.5 px-2 text-slate-400 text-sm">${r.date}</td>
+      <td class="py-2.5 px-2 text-slate-400 text-sm">${r.day}</td>
+      <td class="py-2.5 px-2 text-slate-400 text-sm font-mono">${r.time}</td>
+      <td class="py-2.5 px-2 text-right flex gap-2 justify-end">
+        <button onclick="editRecord(${r.id}, '${r.date}', '${r.time}')"
+                class="text-xs bg-amber-700 hover:bg-amber-600 text-white px-2.5 py-1 rounded transition">
+          Edit
+        </button>
+        <button onclick="deleteRecord(${r.id})"
+                class="text-xs bg-red-700 hover:bg-red-600 text-white px-2.5 py-1 rounded transition">
+          Delete
+        </button>
+      </td>
+    </tr>`).join('');
+
+  document.getElementById('recordsTable').innerHTML = `
+    <table class="w-full text-sm">
+      <thead><tr class="text-slate-500 text-xs uppercase">
+        <th class="pb-2 px-2 text-left">ID</th>
+        <th class="pb-2 px-2 text-left">Name</th>
+        <th class="pb-2 px-2 text-left">Date</th>
+        <th class="pb-2 px-2 text-left">Day</th>
+        <th class="pb-2 px-2 text-left">Time</th>
+        <th class="pb-2 px-2 text-right">Actions</th>
+      </tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+}
+
+async function editRecord(id, currentDate, currentTime) {
+  const {value, isConfirmed} = await Swal.fire({
+    title: 'Edit Attendance Record',
+    html: `
+      <div style="text-align:left;margin-bottom:8px">
+        <label style="color:#94a3b8;font-size:12px">Date (YYYY-MM-DD)</label><br/>
+        <input id="swal-date" class="swal2-input" value="${currentDate}" placeholder="YYYY-MM-DD"/>
+      </div>
+      <div style="text-align:left">
+        <label style="color:#94a3b8;font-size:12px">Time (HH:MM:SS)</label><br/>
+        <input id="swal-time" class="swal2-input" value="${currentTime}" placeholder="HH:MM:SS"/>
+      </div>`,
+    showCancelButton: true,
+    background: '#1e293b', color: '#e2e8f0',
+    confirmButtonColor: '#d97706',
+    preConfirm: () => ({
+      date: document.getElementById('swal-date').value.trim(),
+      time: document.getElementById('swal-time').value.trim()
+    })
+  });
+  if (!isConfirmed) return;
+
+  const r = await fetch(`/api/attendance/${id}`, {
+    method: 'PUT',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify(value)
+  }).then(r => r.json());
+
+  if (r.success) {
+    Swal.fire({icon:'success', title:'Updated!', text: r.message,
+               background:'#1e293b', color:'#e2e8f0', timer:2000, showConfirmButton:false});
+    applyFilters(); loadSummary();
+  } else {
+    Swal.fire({icon:'error', title:'Error', text: r.error, background:'#1e293b', color:'#e2e8f0'});
+  }
+}
+
+async function deleteRecord(id) {
+  const conf = await Swal.fire({
+    title: 'Delete this record?', icon: 'warning', showCancelButton: true,
+    confirmButtonText: 'Delete', confirmButtonColor: '#dc2626',
+    background: '#1e293b', color: '#e2e8f0'
+  });
+  if (!conf.isConfirmed) return;
+
+  const r = await fetch(`/api/attendance/${id}`, {method:'DELETE'}).then(r => r.json());
+  if (r.success) {
+    Swal.fire({icon:'success', title:'Deleted', text: r.message,
+               background:'#1e293b', color:'#e2e8f0', timer:2000, showConfirmButton:false});
+    applyFilters(); loadSummary();
+  } else {
+    Swal.fire({icon:'error', title:'Error', text: r.error, background:'#1e293b', color:'#e2e8f0'});
+  }
+}
+
+function exportCSV() {
+  let url = '/api/attendance/export';
+  const params = [];
+  if (lastStart) params.push(`start_date=${lastStart}`);
+  if (lastEnd)   params.push(`end_date=${lastEnd}`);
+  if (params.length) url += '?' + params.join('&');
+  window.location.href = url;
+}
+
+// init
+loadSummary();
+loadAll();
+</script>
+</body>
+</html>
